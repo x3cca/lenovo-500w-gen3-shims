@@ -9,3 +9,5 @@ modules.order
 DSDT.aml
 DSDT.dsl
 
+
+__pycache__/

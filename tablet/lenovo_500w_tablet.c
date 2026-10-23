@@ -4,6 +4,7 @@
 #include <linux/acpi.h>
 #include <linux/input.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/workqueue.h>
 
@@ -18,12 +19,25 @@ struct ymc_legacy {
 	u64 hall_raw;
 	bool hall_valid;
 	bool tablet_mode;
+	struct mutex lock;
+	unsigned long hinge_updated;
+	bool hinge_valid;
+	bool hinge_tablet;
 };
 
 static void ymc_report_state(struct platform_device *pdev,
 			     struct ymc_legacy *ymc, u64 raw)
 {
-	bool tablet_mode = raw != 0;
+	bool tablet_mode;
+
+	/* Userspace refreshes the angle from the two IIO accelerometers.
+	 * Keep the Hall switch usable if the helper stops or sensors disappear.
+	 */
+	mutex_lock(&ymc->lock);
+	tablet_mode = raw != 0 ||
+		(ymc->hinge_valid &&
+		 time_before(jiffies, ymc->hinge_updated + 15 * HZ) &&
+		 ymc->hinge_tablet);
 
 	if (!ymc->hall_valid || raw != ymc->hall_raw)
 		dev_info(&pdev->dev, "hall sensor raw state 0x%llx\n", raw);
@@ -31,14 +45,51 @@ static void ymc_report_state(struct platform_device *pdev,
 	ymc->hall_raw = raw;
 	ymc->hall_valid = true;
 	if (tablet_mode == ymc->tablet_mode)
-		return;
+		goto out;
 
 	ymc->tablet_mode = tablet_mode;
 	input_report_switch(ymc->input, SW_TABLET_MODE, tablet_mode);
 	input_sync(ymc->input);
 	dev_info(&pdev->dev, "tablet mode %s\n",
 		 tablet_mode ? "on" : "off");
+out:
+	mutex_unlock(&ymc->lock);
 }
+
+/* Degrees from closed (0) through flat (180) to folded back (360).
+ * Only root can supply angles; -1 invalidates the accelerometer estimate.
+ */
+static ssize_t hinge_angle_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct ymc_legacy *ymc = dev_get_drvdata(dev);
+	int angle, error;
+
+	error = kstrtoint(buf, 10, &angle);
+	if (error)
+		return error;
+	if (angle < -1 || angle > 360)
+		return -EINVAL;
+
+	mutex_lock(&ymc->lock);
+	ymc->hinge_valid = angle >= 0;
+	ymc->hinge_updated = jiffies;
+	if (angle >= 200)
+		ymc->hinge_tablet = true;
+	else if (angle <= 190)
+		ymc->hinge_tablet = false;
+	mutex_unlock(&ymc->lock);
+	mod_delayed_work(system_wq, &ymc->poll_work, 0);
+	return count;
+}
+static DEVICE_ATTR_WO(hinge_angle);
+
+static struct attribute *ymc_attrs[] = {
+	&dev_attr_hinge_angle.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(ymc);
 
 static void ymc_poll_work(struct work_struct *work)
 {
@@ -82,6 +133,7 @@ static int ymc_legacy_probe(struct platform_device *pdev)
 	if (!ymc)
 		return -ENOMEM;
 	ymc->pdev = pdev;
+	mutex_init(&ymc->lock);
 
 	ymc->input = devm_input_allocate_device(&pdev->dev);
 	if (!ymc->input)
@@ -139,6 +191,7 @@ static struct platform_driver ymc_legacy_driver = {
 	.driver = {
 		.name = "lenovo-500w-tablet",
 		.acpi_match_table = ymc_legacy_ids,
+		.dev_groups = ymc_groups,
 	},
 };
 module_platform_driver(ymc_legacy_driver);

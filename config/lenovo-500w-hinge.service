@@ -1,0 +1,14 @@
+[Unit]
+Description=Lenovo 500w Gen 3 tent-mode hinge detection
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/lenovo-500w-hinge.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

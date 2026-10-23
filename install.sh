@@ -30,6 +30,8 @@ install_module() {
 
 	dkms status -m "$name" -v 1.0 2>/dev/null | grep -q . ||
 		dkms add -m "$name" -v 1.0
+	# Rebuild when updating sources without changing the DKMS version.
+	dkms build -m "$name" -v 1.0 --force
 	dkms install -m "$name" -v 1.0 --force
 }
 
@@ -43,11 +45,18 @@ install -m 0644 config/lenovo-500w-accel.conf \
 install -m 0644 config/61-lenovo-500w-sensor.rules \
 	/etc/udev/rules.d/61-lenovo-500w-sensor.rules
 
+install -d /usr/local/libexec
+install -m 0644 hinge/lenovo-500w-hinge.py /usr/local/libexec/lenovo-500w-hinge.py
+install -m 0644 config/lenovo-500w-hinge.service /etc/systemd/system/lenovo-500w-hinge.service
+systemctl daemon-reload
+systemctl enable lenovo-500w-hinge.service
+
 depmod -a
 udevadm control --reload-rules
 modprobe lenovo_500w_tablet
 modprobe lenovo_500w_accel
 udevadm trigger --subsystem-match=iio
+systemctl restart lenovo-500w-hinge.service
 
-echo "Installed. Reboot if DKMS/MOK enrollment or the sensor service requires it."
+echo "Installed. Reboot to load updated modules and start tent-mode detection."
 

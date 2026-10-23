@@ -6,6 +6,11 @@ if [ "$(id -u)" -ne 0 ]; then
 	exit 1
 fi
 
+systemctl disable --now lenovo-500w-hinge.service 2>/dev/null || true
+rm -f /etc/systemd/system/lenovo-500w-hinge.service
+rm -f /usr/local/libexec/lenovo-500w-hinge.py
+systemctl daemon-reload
+
 rm -f /etc/modules-load.d/lenovo-500w-tablet.conf
 rm -f /etc/modules-load.d/lenovo-500w-accel.conf
 rm -f /etc/udev/rules.d/61-lenovo-500w-sensor.rules
