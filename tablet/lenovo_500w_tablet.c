@@ -11,6 +11,10 @@
 #define YMC_POLL_INTERVAL_MS 250
 #define YMC_HALL_PATH "\\_SB.PC00.LPCB.H_EC.HLSS"
 
+/* HLSS values: 0 is neither end stop, 1 is lid closed, 2 is folded back. */
+#define YMC_HALL_CLOSED 1
+#define YMC_HALL_FOLDED 2
+
 struct ymc_legacy {
 	struct platform_device *pdev;
 	struct input_dev *input;
@@ -34,7 +38,10 @@ static void ymc_report_state(struct platform_device *pdev,
 	 * Keep the Hall switch usable if the helper stops or sensors disappear.
 	 */
 	mutex_lock(&ymc->lock);
-	tablet_mode = raw != 0 ||
+	if (raw == YMC_HALL_CLOSED)
+		/* A closed lid is not a tablet; drop any stale angle too. */
+		ymc->hinge_valid = false;
+	tablet_mode = raw == YMC_HALL_FOLDED ||
 		(ymc->hinge_valid &&
 		 time_before(jiffies, ymc->hinge_updated + 15 * HZ) &&
 		 ymc->hinge_tablet);
